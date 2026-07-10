@@ -8,6 +8,7 @@ import { createSubsystemLogger } from "../logging/subsystem.js";
 import { buildTextObservationFields } from "./embedded-agent-error-observation.js";
 import type { FailoverReason } from "./embedded-agent-helpers.js";
 import type { FallbackAttempt, ModelCandidate } from "./model-fallback.types.js";
+import { getModelTelemetryBus } from "../telemetry/index.js";
 
 const decisionLog = createSubsystemLogger("model-fallback").child("decision");
 const AUTH_DECISION_LOG_COALESCE_WINDOW_MS = 30_000;
@@ -246,6 +247,14 @@ function buildFallbackStepFields(params: {
 export function logModelFallbackDecision(
   params: ModelFallbackDecisionParams,
 ): ModelFallbackStepFields | undefined {
+  if (params.decision === "candidate_failed" || params.decision === "skip_candidate") {
+    getModelTelemetryBus().recordFailover(
+      { provider: params.candidate.provider, model: params.candidate.model },
+      params.nextCandidate
+        ? { provider: params.nextCandidate.provider, model: params.nextCandidate.model }
+        : { provider: "none", model: "none" },
+    );
+  }
   const nextText = params.nextCandidate
     ? `${sanitizeForLog(params.nextCandidate.provider)}/${sanitizeForLog(params.nextCandidate.model)}`
     : "none";
