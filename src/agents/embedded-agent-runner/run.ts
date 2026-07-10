@@ -258,6 +258,7 @@ import type {
 } from "./types.js";
 import { createUsageAccumulator, mergeUsageIntoAccumulator } from "./usage-accumulator.js";
 import { getModelTelemetryBus } from "../../telemetry/index.js";
+import { evaluateSpendGuard, formatSpendGuardMessage, isSpendEnforcementEnabled } from "../../telemetry/spend-guard.js";
 
 type ApiKeyInfo = ResolvedProviderAuth;
 
@@ -2439,6 +2440,44 @@ async function runEmbeddedAgentInternal(
               replayInvalid: accumulatedReplayState.replayInvalid ? true : undefined,
               livenessState: "blocked",
             });
+          }
+          if (isSpendEnforcementEnabled()) {
+            const spendDecision = evaluateSpendGuard({ bus: getModelTelemetryBus() });
+            if (spendDecision.blocked) {
+              const spendMessage = formatSpendGuardMessage(spendDecision);
+              log.error(
+                `[spend-limit-brake-tripped] ` +
+                  `sessionKey=${params.sessionKey ?? params.sessionId} ` +
+                  `provider=${provider}/${modelId} ` +
+                  `spendToday=${spendDecision.spendToday.toFixed(2)} ` +
+                  `limitUsd=${spendDecision.limitUsd.toFixed(2)}`,
+              );
+              const spendBrakeDecision = resolveRunFailoverDecision({
+                stage: "retry_limit",
+                fallbackConfigured,
+                failoverReason: lastRetryFailoverReason,
+              });
+              return handleRetryLimitExhaustion({
+                message: spendMessage,
+                decision: spendBrakeDecision,
+                provider,
+                model: modelId,
+                profileId: lastProfileId,
+                durationMs: Date.now() - started,
+                agentMeta: buildErrorAgentMeta({
+                  sessionId: activeSessionId,
+                  sessionFile: activeSessionFile,
+                  provider,
+                  model: model.id,
+                  contextTokens: ctxInfo.tokens,
+                  usageAccumulator,
+                  lastRunPromptUsage,
+                  lastTurnTotal,
+                }),
+                replayInvalid: accumulatedReplayState.replayInvalid ? true : undefined,
+                livenessState: "blocked",
+              });
+            }
           }
           const attemptCompactionCount = Math.max(0, attempt.compactionCount ?? 0);
           autoCompactionCount += attemptCompactionCount;
