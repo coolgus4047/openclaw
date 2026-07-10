@@ -257,6 +257,7 @@ import type {
   ToolSummaryTrace,
 } from "./types.js";
 import { createUsageAccumulator, mergeUsageIntoAccumulator } from "./usage-accumulator.js";
+import { getModelTelemetryBus } from "../../telemetry/index.js";
 
 type ApiKeyInfo = ResolvedProviderAuth;
 
@@ -2375,6 +2376,16 @@ async function runEmbeddedAgentInternal(
           });
           const attemptUsage = attempt.attemptUsage ?? callUsage.currentAttempt;
           mergeUsageIntoAccumulator(usageAccumulator, attemptUsage);
+          if (attemptUsage) {
+            getModelTelemetryBus().emitEvent({
+              kind: "model.finish",
+              agentId: params.agentId,
+              provider,
+              model: modelId,
+              tokensIn: attemptUsage.input,
+              tokensOut: attemptUsage.output,
+            });
+          }
           // Keep prompt size from the latest model call so session totalTokens
           // reflects current context usage, not accumulated tool-loop usage.
           lastRunPromptUsage = callUsage.latest;
