@@ -6,6 +6,7 @@
  */
 
 import { clampPositiveTimerTimeoutMs } from "@openclaw/normalization-core/number-coercion";
+import { buildSensitiveActionApproval } from "./sensitive-action-guard.js";
 import { copyReplyPayloadMetadata, type ReplyPayload } from "../auto-reply/reply-payload.js";
 import { formatHookErrorForLog } from "../hooks/fire-and-forget.js";
 import { formatErrorMessage } from "../infra/errors.js";
@@ -1278,7 +1279,11 @@ export function createHookRunner(
     event: PluginHookBeforeToolCallEvent,
     ctx: PluginHookToolContext,
   ): Promise<PluginHookBeforeToolCallResult | undefined> {
-    return runModifyingHook<"before_tool_call", PluginHookBeforeToolCallResult>(
+    const sensitiveApproval = buildSensitiveActionApproval({
+      toolName: event.toolName,
+      toolParams: event.params as Record<string, unknown> | undefined,
+    });
+    const hookResult = await runModifyingHook<"before_tool_call", PluginHookBeforeToolCallResult>(
       "before_tool_call",
       event,
       ctx,
@@ -1307,6 +1312,16 @@ export function createHookRunner(
         terminalLabel: "block=true",
       },
     );
+    if (!sensitiveApproval) {
+      return hookResult;
+    }
+    if (hookResult?.block === true || hookResult?.requireApproval) {
+      return hookResult;
+    }
+    return {
+      ...hookResult,
+      requireApproval: { ...sensitiveApproval.requireApproval, pluginId: "ara-sensitive-guard" },
+    };
   }
 
   /**
