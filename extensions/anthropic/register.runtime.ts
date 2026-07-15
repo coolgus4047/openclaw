@@ -592,11 +592,17 @@ function applyAnthropicSonnet5Cost(params: {
     return undefined;
   }
   const cost = resolveAnthropicSonnet5Cost();
+  // ara-fork: configured model rows may omit cost entirely; `models list`
+  // crashed here on `undefined.input` instead of applying the canonical cost.
+  const modelCost = params.model.cost;
+  if (!modelCost) {
+    return { ...params.model, cost };
+  }
   if (
-    params.model.cost.input === cost.input &&
-    params.model.cost.output === cost.output &&
-    params.model.cost.cacheRead === cost.cacheRead &&
-    params.model.cost.cacheWrite === cost.cacheWrite
+    modelCost.input === cost.input &&
+    modelCost.output === cost.output &&
+    modelCost.cacheRead === cost.cacheRead &&
+    modelCost.cacheWrite === cost.cacheWrite
   ) {
     return undefined;
   }
