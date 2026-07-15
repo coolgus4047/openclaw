@@ -38,6 +38,7 @@ import { logVerbose } from "../../globals.js";
 import { isAbortError } from "../../infra/abort-signal.js";
 import { emitAgentEvent, registerAgentRunContext } from "../../infra/agent-events.js";
 import { formatErrorMessage } from "../../infra/errors.js";
+import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { resolveMemoryFlushPlan } from "../../plugins/memory-state.js";
 import { CommandLane } from "../../process/lanes.js";
 import { createLazyImportLoader } from "../../shared/lazy-promise.js";
@@ -918,6 +919,25 @@ export async function runPreflightCompactionIfNeeded(params: {
   }
 
   const compactionTrigger = shouldCompactByTranscriptBytes ? "transcript_bytes" : "tokens";
+  // Fork fix (2026-07-14, Lester): una compaction preflight fallida abortaba el
+  // turno completo ("Preflight compaction required but failed"), tirando el
+  // mensaje del usuario en silencio incluso cuando el prompt todavia cabia en
+  // la ventana real del modelo (ej. 219k tokens vs ventana de 1M). Si el
+  // conteo de tokens deja >=10% de margen bajo la ventana dura, degradamos:
+  // warn + turno sin compactar; la recuperacion de overflow mid-turn sigue
+  // protegiendo la llamada al modelo. Solo aplica al trigger "tokens" — el
+  // trigger "transcript_bytes" es un limite duro del harness y sigue fallando.
+  const preflightDegradeLog = createSubsystemLogger("auto-reply/preflight-compaction");
+  const tokenCountForProceedCheck = tokenCountForCompaction ?? freshPersistedTokens;
+  const canProceedWithoutPreflightCompaction = (): boolean =>
+    compactionTrigger === "tokens" &&
+    typeof tokenCountForProceedCheck === "number" &&
+    Number.isFinite(tokenCountForProceedCheck) &&
+    tokenCountForProceedCheck > 0 &&
+    typeof contextWindowTokens === "number" &&
+    Number.isFinite(contextWindowTokens) &&
+    contextWindowTokens > 0 &&
+    tokenCountForProceedCheck <= Math.floor(contextWindowTokens * 0.9);
   logVerbose(
     `preflightCompaction triggered: sessionKey=${params.sessionKey} ` +
       `tokenCount=${tokenCountForCompaction ?? freshPersistedTokens ?? "undefined"} ` +
@@ -1000,6 +1020,14 @@ export async function runPreflightCompactionIfNeeded(params: {
       }
       await notifyTerminalCompaction("incomplete");
       logVerbose(`preflightCompaction failed: sessionKey=${params.sessionKey} reason=${reason}`);
+      if (canProceedWithoutPreflightCompaction()) {
+        preflightDegradeLog.warn(
+          `preflight compaction failed but prompt still fits the context window; proceeding uncompacted: ` +
+            `sessionKey=${params.sessionKey} reason=${reason} ` +
+            `tokens=${tokenCountForProceedCheck} window=${contextWindowTokens}`,
+        );
+        return entry ?? params.sessionEntry;
+      }
       throw new Error(`Preflight compaction required but failed: ${reason}`);
     }
 
@@ -1012,6 +1040,14 @@ export async function runPreflightCompactionIfNeeded(params: {
       }
       await notifyTerminalCompaction("incomplete");
       logVerbose(`preflightCompaction failed: sessionKey=${params.sessionKey} reason=${reason}`);
+      if (canProceedWithoutPreflightCompaction()) {
+        preflightDegradeLog.warn(
+          `preflight compaction failed but prompt still fits the context window; proceeding uncompacted: ` +
+            `sessionKey=${params.sessionKey} reason=${reason} ` +
+            `tokens=${tokenCountForProceedCheck} window=${contextWindowTokens}`,
+        );
+        return entry ?? params.sessionEntry;
+      }
       throw new Error(`Preflight compaction required but failed: ${reason}`);
     }
 

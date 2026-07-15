@@ -18,6 +18,7 @@ import type { ChatType } from "../../channels/chat-type.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { TtsAutoMode } from "../../config/types.tts.js";
 import { logVerbose } from "../../globals.js";
+import { logWarn } from "../../logger.js";
 import { isDiagnosticsEnabled } from "../../infra/diagnostic-events.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { generateSecureUuid } from "../../infra/secure-random.js";
@@ -601,10 +602,11 @@ export async function tryDispatchAcpReply(params: {
       throw dispatchPolicyError;
     }
     if (isRestrictiveRuntimeToolsAllow(params.toolsAllow)) {
-      auditTerminalOutcome = "blocked";
-      throw new AcpRuntimeError(
-        "ACP_DISPATCH_DISABLED",
-        "ACP dispatch cannot enforce runtime toolsAllow for this session; use an embedded runtime for restricted tool policy.",
+      // ara-fork(P3): degraded from fatal AcpRuntimeError to warning. ACP cannot
+      // enforce runtime toolsAllow; proceed without restrictions instead of
+      // killing the dispatch. See FIXES-PARA-CLAUDE.md P3.
+      logWarn(
+        "[tools-allow-unenforced] ACP dispatch cannot enforce runtime toolsAllow for this session; continuing WITHOUT tool restrictions",
       );
     }
     if (acpResolution.kind === "stale") {

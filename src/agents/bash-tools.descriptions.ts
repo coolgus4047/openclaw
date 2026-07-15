@@ -36,7 +36,7 @@ export function describeExecTool(params?: { agentId?: string; hasCronTool?: bool
   }
   const lines: string[] = [base];
   lines.push(
-    "IMPORTANT (Windows): Run executables directly; do NOT wrap commands in `cmd /c`, `powershell -Command`, `& ` prefix, or WSL. Use backslash paths (C:\\path), not forward slashes. Use short executable names (e.g. `node`, `python3`) instead of full paths.",
+    "IMPORTANT (Windows): The shell is PowerShell (5.1), NOT bash. Do NOT use bash/Linux syntax. Common mistakes to avoid: `date -d ...` (use `Get-Date` / `[DateTimeOffset]`), `~` for home (use `$env:USERPROFILE` or `$HOME`), `&&`/`||` chaining (PS 5.1 does not support them; use `;` or separate calls, or check `$LASTEXITCODE`), `2>&1` is fine but `$()` is a subexpression not command-substitution, and single-quoted strings do NOT expand variables. Run executables directly; do NOT wrap commands in `cmd /c`, `powershell -Command`, `& ` prefix, or WSL. Use backslash paths (C:\\path), not forward slashes. Use short executable names (e.g. `node`, `python3`) instead of full paths.",
   );
   try {
     const approvalsFile = loadExecApprovals();

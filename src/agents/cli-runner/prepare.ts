@@ -325,8 +325,12 @@ export async function prepareCliRunContext(
     throw new Error(`Unknown CLI backend: ${params.provider}`);
   }
   if (params.toolsAllow !== undefined) {
-    throw new Error(
-      `CLI backend ${backendResolved.id} cannot enforce runtime toolsAllow; use an embedded runtime for restricted tool policy`,
+    // ara-fork(P3): degraded from fatal throw to warning. CLI backends cannot
+    // enforce runtime toolsAllow, so the run proceeds WITHOUT tool restrictions.
+    // A dead-provider fallback landing on a CLI candidate must degrade, not kill
+    // the whole cron. See FIXES-PARA-CLAUDE.md P3.
+    cliBackendLog.warn(
+      `[tools-allow-unenforced] CLI backend ${backendResolved.id} cannot enforce runtime toolsAllow; continuing WITHOUT tool restrictions run=${params.runId} session=${redactedSessionId}`,
     );
   }
   const sideQuestionDisablesNativeTools =
