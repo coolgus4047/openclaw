@@ -25,6 +25,10 @@ import { isCommandLaneTaskTimeoutError } from "../process/command-queue.js";
 import { createLazyImportLoader } from "../shared/lazy-promise.js";
 import { isDefaultAgentRuntimeId } from "./agent-runtime-id.js";
 import { normalizeOptionalAgentRuntimeId } from "./agent-runtime-id.js";
+import {
+  resolveBillingEmergencyFallbacks,
+  splitEmergencyModelRef,
+} from "./billing-emergency-fallback.js";
 import { externalCliDiscoveryForProviders } from "./auth-profiles/external-cli-discovery.js";
 import { resolveSubscriptionAuthModeForProfiles } from "./auth-profiles/profile-list.js";
 import { hasAnyAuthProfileStoreSource } from "./auth-profiles/source-check.js";
@@ -1399,11 +1403,87 @@ export async function runWithModelFallback<T>(
     }
     return result;
   } catch (err) {
+    // ara-fork(P2): when the configured chain died on a billing/quota error
+    // (dead provider), retry once across the opt-in emergency chain
+    // (OPENCLAW_BILLING_FALLBACKS) instead of killing the run. The retry
+    // reuses the normal loop, so classification, cooldowns, and failover
+    // telemetry all apply to the emergency candidates too. The dead primary
+    // is attempted once more at the head of the retry chain; billing errors
+    // fail fast, so that costs one cheap request. See FIXES-PARA-CLAUDE.md P2.
+    if (!params.abortSignal?.aborted) {
+      const emergencyRefs = resolveBillingEmergencyRetryRefs(err);
+      if (emergencyRefs) {
+        log.warn(
+          `[billing-emergency] configured model chain exhausted on billing errors; ` +
+            `retrying with emergency chain: ${emergencyRefs.join(", ")} ` +
+            `session=${params.sessionId ?? "-"}`,
+        );
+        const retrySuspension: DeferredSessionSuspensionState = {};
+        try {
+          const retryResult = await runWithModelFallbackInternal(
+            { ...params, fallbacksOverride: emergencyRefs },
+            retrySuspension,
+          );
+          if (retryResult.outcome === "exhausted") {
+            flushDeferredSessionSuspension(retrySuspension);
+          }
+          return retryResult;
+        } catch (retryErr) {
+          if (
+            !shouldDiscardDeferredSessionSuspension({
+              error: retryErr,
+              abortSignal: params.abortSignal,
+            })
+          ) {
+            flushDeferredSessionSuspension(retrySuspension);
+            flushDeferredSessionSuspension(deferredSuspension);
+          }
+          throw retryErr;
+        }
+      }
+    }
     if (!shouldDiscardDeferredSessionSuspension({ error: err, abortSignal: params.abortSignal })) {
       flushDeferredSessionSuspension(deferredSuspension);
     }
     throw err;
   }
+}
+
+// ara-fork(P2): decide whether a failed run qualifies for the emergency
+// billing chain and which refs are still worth trying. Returns null when the
+// feature is off, no failure was billing-classified, or every chain entry was
+// already attempted. Single-candidate chains rethrow the raw FailoverError
+// instead of a FallbackSummaryError, so both shapes are inspected.
+function resolveBillingEmergencyRetryRefs(err: unknown): string[] | null {
+  const chain = resolveBillingEmergencyFallbacks();
+  if (chain.length === 0) {
+    return null;
+  }
+  let sawBillingFailure = false;
+  const triedKeys = new Set<string>();
+  if (isFallbackSummaryError(err)) {
+    for (const attempt of err.attempts) {
+      triedKeys.add(modelKey(attempt.provider, attempt.model));
+      if (attempt.reason === "billing") {
+        sawBillingFailure = true;
+      }
+    }
+  } else if (err instanceof FailoverError) {
+    if (err.provider && err.model) {
+      triedKeys.add(modelKey(err.provider, err.model));
+    }
+    if (err.reason === "billing") {
+      sawBillingFailure = true;
+    }
+  }
+  if (!sawBillingFailure) {
+    return null;
+  }
+  const untried = chain.filter((ref) => {
+    const parsed = splitEmergencyModelRef(ref);
+    return parsed ? !triedKeys.has(modelKey(parsed.provider, parsed.model)) : false;
+  });
+  return untried.length > 0 ? untried : null;
 }
 
 async function runWithModelFallbackInternal<T>(

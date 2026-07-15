@@ -47,7 +47,7 @@ describe("model fallback telemetry wiring", () => {
       requestedModel: "claude-opus-4-8",
       candidate: { provider: "anthropic", model: "claude-opus-4-8" },
       previousAttempts: [
-        { provider: "xai", model: "grok-4.3", reason: "timeout" },
+        { provider: "xai", model: "grok-4.3", error: "request timed out", reason: "timeout" },
       ],
     });
     expect(bus.snapshot().events.some((e) => e.kind === "model.failover")).toBe(false);
