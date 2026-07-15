@@ -57,6 +57,11 @@ describe("splitEmergencyModelRef", () => {
       provider: "openrouter",
       model: "nvidia/nemotron-3-super",
     });
+    // Local ollama-style refs keep the tag after the colon intact.
+    expect(splitEmergencyModelRef("bogota/qwen2.5:7b")).toEqual({
+      provider: "bogota",
+      model: "qwen2.5:7b",
+    });
   });
 
   it("rejects refs without a usable provider/model split", () => {
